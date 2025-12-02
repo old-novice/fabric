@@ -36,6 +36,7 @@ type PeerDeliverClient interface {
 // Signer defines the interface needed for signing messages
 type Signer interface {
 	Sign(msg []byte) ([]byte, error)
+	HybridSign(msg []byte) ([]byte, error)
 	Serialize() ([]byte, error)
 }
 

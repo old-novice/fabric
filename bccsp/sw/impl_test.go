@@ -521,6 +521,48 @@ func TestECDSASign(t *testing.T) {
 	}
 }
 
+func TestHybridSign(t *testing.T) {
+	t.Parallel()
+	provider, _, cleanup := currentTestConfig.Provider(t)
+	defer cleanup()
+
+	k, err := provider.KeyGen(&bccsp.ECDSAKeyGenOpts{Temporary: false})
+	if err != nil {
+		t.Fatalf("Failed generating ECDSA key [%s]", err)
+	}
+
+	msg := []byte("Hello World")
+
+	digest, err := provider.Hash(msg, &bccsp.SHAOpts{})
+	if err != nil {
+		t.Fatalf("Failed computing HASH [%s]", err)
+	}
+
+	sw, _ := provider.(*CSP)
+	if sw == nil {
+		t.Fatal("Failed casting CSP to software-based BCCSP")
+	}
+	if sw.HybridSigner == nil {
+		t.Fatal("Failed getting hybrid signer. Hybrid signer must be different from nil")
+	}
+
+	signature, err := provider.HybridSign(k, digest, nil)
+	if err != nil {
+		t.Fatalf("Failed generating hybrid signature [%s]", err)
+	}
+
+	ecdsaSignature, mldsaSignature, err := sw.HybridSigner.SplitSignature(signature)
+	if err != nil {
+		t.Fatalf("Failed splitting hybrid signature [%s]", err)
+	}
+	if len(ecdsaSignature) == 0 {
+		t.Fatal("Failed generating hybrid signature. ECDSA signature must be different from nil")
+	}
+	if !sw.HybridSigner.ZeroData && len(mldsaSignature) == 0 {
+		t.Fatal("Failed generating hybrid signature. MLDSA signature must be different from nil")
+	}
+}
+
 func TestECDSAVerify(t *testing.T) {
 	t.Parallel()
 	provider, ks, cleanup := currentTestConfig.Provider(t)
@@ -549,6 +591,81 @@ func TestECDSAVerify(t *testing.T) {
 	}
 	if !valid {
 		t.Fatal("Failed verifying ECDSA signature. Signature not valid.")
+	}
+
+	pk, err := k.PublicKey()
+	if err != nil {
+		t.Fatalf("Failed getting corresponding public key [%s]", err)
+	}
+
+	valid, err = provider.Verify(pk, signature, digest, nil)
+	if err != nil {
+		t.Fatalf("Failed verifying ECDSA signature [%s]", err)
+	}
+	if !valid {
+		t.Fatal("Failed verifying ECDSA signature. Signature not valid.")
+	}
+
+	// Store public key
+	err = ks.StoreKey(pk)
+	if err != nil {
+		t.Fatalf("Failed storing corresponding public key [%s]", err)
+	}
+
+	pk2, err := ks.GetKey(pk.SKI())
+	if err != nil {
+		t.Fatalf("Failed retrieving corresponding public key [%s]", err)
+	}
+
+	valid, err = provider.Verify(pk2, signature, digest, nil)
+	if err != nil {
+		t.Fatalf("Failed verifying ECDSA signature [%s]", err)
+	}
+	if !valid {
+		t.Fatal("Failed verifying ECDSA signature. Signature not valid.")
+	}
+}
+
+func TestHybridVerify(t *testing.T) {
+	t.Parallel()
+	provider, ks, cleanup := currentTestConfig.Provider(t)
+	defer cleanup()
+
+	k, err := provider.KeyGen(&bccsp.ECDSAKeyGenOpts{Temporary: false})
+	if err != nil {
+		t.Fatalf("Failed generating ECDSA key [%s]", err)
+	}
+
+	msg := []byte("Hello World")
+
+	digest, err := provider.Hash(msg, &bccsp.SHAOpts{})
+	if err != nil {
+		t.Fatalf("Failed computing HASH [%s]", err)
+	}
+
+	sw, _ := provider.(*CSP)
+	if sw == nil {
+		t.Fatal("Failed casting CSP to software-based BCCSP")
+	}
+	if sw.HybridSigner == nil {
+		t.Fatal("Failed getting hybrid signer. Hybrid signer must be different from nil")
+	}
+
+	if !sw.HybridSigner.Enabled {
+		return
+	}
+
+	signature, err := provider.Sign(k, digest, nil)
+	if err != nil {
+		t.Fatalf("Failed generating hybrid signature [%s]", err)
+	}
+
+	valid, err := provider.Verify(k, signature, digest, nil)
+	if err != nil {
+		t.Fatalf("Failed verifying hybrid signature [%s]", err)
+	}
+	if !valid {
+		t.Fatal("Failed verifying hybrid signature. Signature not valid.")
 	}
 
 	pk, err := k.PublicKey()

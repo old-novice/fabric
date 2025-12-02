@@ -19,6 +19,9 @@ type SigningIdentity interface {
 
 	// Sign signs the given payload and returns a signature
 	Sign([]byte) ([]byte, error)
+
+	// Sign the given payload with both classic and PQC algorithm and returns combined signature
+	HybridSign([]byte) ([]byte, error)
 }
 
 // SigningIdentityFetcher fetches a signing identity based on the proposal

@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -200,11 +201,38 @@ func (id *identity) Verify(msg []byte, sig []byte) error {
 
 // Serialize returns a byte array representation of this identity
 func (id *identity) Serialize() ([]byte, error) {
+
 	pb := &pem.Block{Bytes: id.cert.Raw, Type: "CERTIFICATE"}
+
+	// Append hybrid certificate as extra data if hybrid signing is enabled
+	if id.msp.bccsp.IsHybridSignEnabled() {
+		headers := map[string]string{}
+		rawBytes, err := id.msp.bccsp.GetSimulatedHybridCert()
+		if err != nil {
+			return nil, errors.Wrapf(err, "failed appending hybrid certificate to identity %s", id.id)
+		}
+		if len(rawBytes) > 0 {
+			lines := strings.Split(string(rawBytes), "\n")
+			for i, line := range lines {
+				if len(line) > 0 {
+					propName := fmt.Sprintf("L%03d", i+1)
+					propValue := "-"
+					if len(line) > 6 {
+						propValue = line[6:]
+					}
+					headers[propName] = propValue
+				}
+			}
+		}
+		pb = &pem.Block{Headers: headers, Bytes: id.cert.Raw, Type: "CERTIFICATE"}
+	}
+
 	pemBytes := pem.EncodeToMemory(pb)
 	if pemBytes == nil {
 		return nil, errors.New("encoding of identity failed")
 	}
+
+	// mspIdentityLogger.Debugf("PEM %s\n%s", id.id, hex.Dump(pemBytes))
 
 	// We serialize identities by prepending the MSPID and appending the ASN.1 DER content of the cert
 	sId := &msp.SerializedIdentity{Mspid: id.id.Mspid, IdBytes: pemBytes}
@@ -275,6 +303,33 @@ func (id *signingidentity) Sign(msg []byte) ([]byte, error) {
 
 	// Sign
 	return id.signer.Sign(rand.Reader, digest, nil)
+}
+
+func (id *signingidentity) HybridSign(msg []byte) ([]byte, error) {
+	// Compute Hash
+	hashOpt, err := id.getHashOpt(id.msp.cryptoConfig.SignatureHashFamily)
+	if err != nil {
+		return nil, errors.WithMessage(err, "failed getting hash function options")
+	}
+
+	digest, err := id.msp.bccsp.Hash(msg, hashOpt)
+	if err != nil {
+		return nil, errors.WithMessage(err, "failed computing digest")
+	}
+
+	start := time.Now()
+	// Sign
+	classicSignature, err := id.signer.Sign(rand.Reader, digest, nil)
+	if err != nil {
+		return nil, errors.WithMessage(err, "failed signing digest")
+	}
+	mspIdentityLogger.Debugf("** ECDSA signature time: %s", time.Since(start))
+
+	return id.msp.bccsp.AppendHybridSignature(digest, classicSignature)
+}
+
+func (id *signingidentity) IsHybridSignEnabled() bool {
+	return id.msp.bccsp.IsHybridSignEnabled()
 }
 
 // GetPublicVersion returns the public version of this identity,

@@ -13,6 +13,7 @@ package identity
 // Sign signs message bytes and returns the signature or an error on failure.
 type Signer interface {
 	Sign(message []byte) ([]byte, error)
+	HybridSign(message []byte) ([]byte, error)
 }
 
 // Serializer is an interface which wraps the Serialize function.

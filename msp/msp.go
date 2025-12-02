@@ -175,6 +175,8 @@ type SigningIdentity interface {
 	// Sign the message
 	Sign(msg []byte) ([]byte, error)
 
+	HybridSign(msg []byte) ([]byte, error)
+
 	// GetPublicVersion returns the public parts of this identity
 	GetPublicVersion() Identity
 }

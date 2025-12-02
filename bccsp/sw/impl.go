@@ -42,6 +42,7 @@ type CSP struct {
 	Signers       map[reflect.Type]Signer
 	Verifiers     map[reflect.Type]Verifier
 	Hashers       map[reflect.Type]Hasher
+	HybridSigner  *MldsaSigner
 }
 
 func New(keyStore bccsp.KeyStore) (*CSP, error) {
@@ -61,7 +62,7 @@ func New(keyStore bccsp.KeyStore) (*CSP, error) {
 	csp := &CSP{
 		keyStore,
 		keyGenerators, keyDerivers, keyImporters, encryptors,
-		decryptors, signers, verifiers, hashers,
+		decryptors, signers, verifiers, hashers, nil,
 	}
 
 	return csp, nil
@@ -239,8 +240,43 @@ func (csp *CSP) Sign(k bccsp.Key, digest []byte, opts bccsp.SignerOpts) (signatu
 	if err != nil {
 		return nil, errors.Wrapf(err, "Failed signing with opts [%v]", opts)
 	}
-
 	return
+}
+
+func (csp *CSP) HybridSign(k bccsp.Key, digest []byte, opts bccsp.SignerOpts) (signature []byte, err error) {
+	signature, err = csp.Sign(k, digest, opts)
+	if err != nil {
+		return nil, err
+	}
+	return csp.AppendHybridSignature(digest, signature)
+}
+
+func (csp *CSP) IsHybridSignEnabled() bool {
+	if csp.HybridSigner == nil {
+		return false
+	}
+	return csp.HybridSigner.Enabled
+}
+
+func (csp *CSP) AppendHybridSignature(digest []byte, classicSignature []byte) (signature []byte, err error) {
+	// if not enabled, return classic signature
+	if csp.HybridSigner == nil && !csp.HybridSigner.Enabled {
+		return classicSignature, nil
+	}
+	// logger.Debugf("AppendHybridSignature: digest: %X \n", digest)
+	mlDsaSignature, err := csp.HybridSigner.Sign(digest)
+	if err != nil {
+		return nil, errors.Wrapf(err, "Failed ML-DSA signing")
+	}
+	signature, err = csp.HybridSigner.CombinSignatures(classicSignature, mlDsaSignature)
+	if err != nil {
+		return nil, errors.Wrapf(err, "Failed combining signatures")
+	}
+	return signature, nil
+}
+
+func (csp *CSP) GetSimulatedHybridCert() ([]byte, error) {
+	return csp.HybridSigner.GetSimulatedHybridCert()
 }
 
 // Verify verifies signature against key k and digest
@@ -256,6 +292,21 @@ func (csp *CSP) Verify(k bccsp.Key, signature, digest []byte, opts bccsp.SignerO
 		return false, errors.New("Invalid digest. Cannot be empty.")
 	}
 
+	mldsaValid := true
+	if csp.HybridSigner != nil && csp.HybridSigner.Enabled {
+		ecdsaSignature, mldsaSignature, err := csp.HybridSigner.SplitSignature(signature)
+		if err != nil {
+			return false, errors.Wrapf(err, "Failed splitting signature")
+		}
+		signature = ecdsaSignature
+		if mldsaSignature != nil {
+			mldsaValid, err = csp.HybridSigner.Verify(mldsaSignature, digest)
+			if err != nil {
+				return false, errors.Wrapf(err, "Failed verifying ML-DSA signature")
+			}
+		}
+	}
+
 	verifier, found := csp.Verifiers[reflect.TypeOf(k)]
 	if !found {
 		return false, errors.Errorf("Unsupported 'VerifyKey' provided [%v]", k)
@@ -264,6 +315,10 @@ func (csp *CSP) Verify(k bccsp.Key, signature, digest []byte, opts bccsp.SignerO
 	valid, err = verifier.Verify(k, signature, digest, opts)
 	if err != nil {
 		return false, errors.Wrapf(err, "Failed verifing with opts [%v]", opts)
+	}
+
+	if csp.HybridSigner != nil && csp.HybridSigner.Enabled {
+		valid = valid && mldsaValid
 	}
 
 	return
@@ -329,6 +384,8 @@ func (csp *CSP) AddWrapper(t reflect.Type, w interface{}) error {
 		csp.Decryptors[t] = dt
 	case Signer:
 		csp.Signers[t] = dt
+	case MldsaSigner:
+		csp.HybridSigner = &dt
 	case Verifier:
 		csp.Verifiers[t] = dt
 	case Hasher:

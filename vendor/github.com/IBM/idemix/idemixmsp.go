@@ -702,6 +702,10 @@ func (id *IdemixSigningIdentity) Sign(msg []byte) ([]byte, error) {
 	return sig, nil
 }
 
+func (id *IdemixSigningIdentity) HybridSign(msg []byte) ([]byte, error) {
+	panic("HybridSign not implemented for IdemixSigningIdentity")
+}
+
 func (id *IdemixSigningIdentity) GetPublicVersion() Identity {
 	return id.Idemixidentity
 }

@@ -13,6 +13,7 @@ import (
 
 	pcommon "github.com/hyperledger/fabric-protos-go/common"
 	"github.com/hyperledger/fabric/bccsp"
+	"github.com/hyperledger/fabric/bccsp/sw"
 	"github.com/hyperledger/fabric/common/flogging"
 	"github.com/hyperledger/fabric/common/policies"
 	"github.com/hyperledger/fabric/common/util"
@@ -45,6 +46,7 @@ type MSPMessageCryptoService struct {
 	localSigner                identity.SignerSerializer
 	deserializer               DeserializersManager
 	hasher                     Hasher
+	hybridSign                 bool
 }
 
 // NewMCS creates a new instance of MSPMessageCryptoService
@@ -59,11 +61,13 @@ func NewMCS(
 	deserializer DeserializersManager,
 	hasher Hasher,
 ) *MSPMessageCryptoService {
+	enableMldsa, _, _, _ := sw.ReadMldsaSetting()
 	return &MSPMessageCryptoService{
 		channelPolicyManagerGetter: channelPolicyManagerGetter,
 		localSigner:                localSigner,
 		deserializer:               deserializer,
 		hasher:                     hasher,
+		hybridSign:                 enableMldsa,
 	}
 }
 
@@ -198,6 +202,9 @@ func (s *MSPMessageCryptoService) VerifyBlock(chainID common.ChannelID, seqNum u
 // Sign signs msg with this peer's signing key and outputs
 // the signature if no error occurred.
 func (s *MSPMessageCryptoService) Sign(msg []byte) ([]byte, error) {
+	if s.hybridSign {
+		return s.localSigner.HybridSign(msg)
+	}
 	return s.localSigner.Sign(msg)
 }
 

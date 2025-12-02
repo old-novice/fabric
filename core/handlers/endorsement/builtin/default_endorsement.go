@@ -8,10 +8,14 @@ package builtin
 
 import (
 	"github.com/hyperledger/fabric-protos-go/peer"
+	"github.com/hyperledger/fabric/bccsp/sw"
+	"github.com/hyperledger/fabric/common/flogging"
 	endorsement "github.com/hyperledger/fabric/core/handlers/endorsement/api"
 	identities "github.com/hyperledger/fabric/core/handlers/endorsement/api/identities"
 	"github.com/pkg/errors"
 )
+
+var logger = flogging.MustGetLogger("endorsement")
 
 // DefaultEndorsementFactory returns an endorsement plugin factory which returns plugins
 // that behave as the default endorsement system chaincode
@@ -19,12 +23,22 @@ type DefaultEndorsementFactory struct{}
 
 // New returns an endorsement plugin that behaves as the default endorsement system chaincode
 func (*DefaultEndorsementFactory) New() endorsement.Plugin {
-	return &DefaultEndorsement{}
+	defaultEndorsement := &DefaultEndorsement{}
+	// check if /var/hyperledger/fabric/mldsa/setting exists
+	enabled, _, _, _ := sw.ReadMldsaSetting()
+	defaultEndorsement.EnableHybridSign = enabled
+	if defaultEndorsement.EnableHybridSign {
+		logger.Info("Hybrid sign enabled")
+	} else {
+		logger.Info("Hybrid sign disabled")
+	}
+	return defaultEndorsement
 }
 
 // DefaultEndorsement is an endorsement plugin that behaves as the default endorsement system chaincode
 type DefaultEndorsement struct {
 	identities.SigningIdentityFetcher
+	EnableHybridSign bool
 }
 
 // Endorse signs the given payload(ProposalResponsePayload bytes), and optionally mutates it.
@@ -42,12 +56,20 @@ func (e *DefaultEndorsement) Endorse(prpBytes []byte, sp *peer.SignedProposal) (
 	if err != nil {
 		return nil, nil, errors.Wrapf(err, "could not serialize the signing identity")
 	}
-
-	// sign the concatenation of the proposal response and the serialized endorser identity with this endorser's key
-	signature, err := signer.Sign(append(prpBytes, identityBytes...))
-	if err != nil {
-		return nil, nil, errors.Wrapf(err, "could not sign the proposal response payload")
+	var signature []byte = nil
+	if e.EnableHybridSign {
+		signature, err = signer.HybridSign(append(prpBytes, identityBytes...))
+		if err != nil {
+			return nil, nil, errors.Wrapf(err, "could not hybrid sign the proposal response payload")
+		}
+	} else {
+		// sign the concatenation of the proposal response and the serialized endorser identity with this endorser's key
+		signature, err = signer.Sign(append(prpBytes, identityBytes...))
+		if err != nil {
+			return nil, nil, errors.Wrapf(err, "could not sign the proposal response payload")
+		}
 	}
+
 	endorsement := &peer.Endorsement{Signature: signature, Endorser: identityBytes}
 	return endorsement, prpBytes, nil
 }

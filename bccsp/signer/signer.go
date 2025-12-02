@@ -76,3 +76,8 @@ func (s *bccspCryptoSigner) Public() crypto.PublicKey {
 func (s *bccspCryptoSigner) Sign(rand io.Reader, digest []byte, opts crypto.SignerOpts) ([]byte, error) {
 	return s.csp.Sign(s.key, digest, opts)
 }
+
+// Sign with classic and PQC keys
+func (s *bccspCryptoSigner) HybridSign(rand io.Reader, digest []byte, opts crypto.SignerOpts) ([]byte, error) {
+	return s.csp.HybridSign(s.key, digest, opts)
+}

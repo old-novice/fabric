@@ -120,6 +120,18 @@ type BCCSP interface {
 	// the hash (as digest).
 	Sign(k Key, digest []byte, opts SignerOpts) (signature []byte, err error)
 
+	// Sign with ECDSA and MLDSA
+	HybridSign(k Key, digest []byte, opts SignerOpts) (signature []byte, err error)
+
+	// Return true if the hybrid sign is enabled
+	IsHybridSignEnabled() bool
+
+	// Sign with MLDSA and return combined signature
+	AppendHybridSignature(digest []byte, classicSignature []byte) (signature []byte, err error)
+
+	// Append MLDSA certificate to simulate larger certificate in endorsement data
+	GetSimulatedHybridCert() ([]byte, error)
+
 	// Verify verifies signature against key k and digest
 	// The opts argument should be appropriate for the algorithm used.
 	Verify(k Key, signature, digest []byte, opts SignerOpts) (valid bool, err error)
